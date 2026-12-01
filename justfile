@@ -5,6 +5,13 @@ default:
 gateway port="8080":
     cargo run --quiet --locked --release --manifest-path gateway/Cargo.toml -- {{port}}
 
+# ルームごとに Durable Object を割り当て、実 VM の Wasm で加算するローカル試験
+workers-test $workerd_bin="workerd":
+    mkdir -p experiments/workers/build
+    rustc --edition=2024 --target wasm32-unknown-unknown --crate-type rlib --crate-name actor_vm -C opt-level=s vm/src/lib.rs -o experiments/workers/build/libactor_vm.rlib
+    rustc --edition=2024 --target wasm32-unknown-unknown --crate-type cdylib -C opt-level=s -C strip=symbols --extern actor_vm=experiments/workers/build/libactor_vm.rlib experiments/workers/counter.rs -o experiments/workers/build/vm.wasm
+    "$workerd_bin" test experiments/workers/test.capnp
+
 # ローカルの desired.json を監視してゲストを段階更新する
 gateway-managed $directory port="8080":
     cargo run --quiet --locked --release --manifest-path gateway/Cargo.toml -- {{port}} --deployment-dir "$directory"

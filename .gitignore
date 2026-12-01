@@ -1,5 +1,6 @@
 /experiments/native/target/
 /vm/target/
 /experiments/portable/build/
+/experiments/workers/build/
 erl_crash.dump
 /gateway/target/
