@@ -21,6 +21,7 @@ cargo test --locked --manifest-path vm/Cargo.toml
 | --- | --- |
 | どこまで VM が担うと、他言語に監督を持ち出せるか | VM に命令予算、メール配送、子の生成と終了通知を置いた。「子が落ちたら一度だけ再起動する」はゲストの命令で書けた。Python 構文の小さな言語も同じ VM を使う。[設計と実装](vm/README.md) |
 | 障害復旧とコード更新で、何を引き継ぐか | OTP の実験では、再起動で PID が変わりカウンタは 41 から 0 に戻った。ホット更新では同じ PID とキューを保ち、状態を整数から map に変換できた。[OTP の実装と再現実験](research_notes/BEAM%20の設計と実測/lifecycle.md) |
+| 問い合わせ中に窓口を更新し、問い合わせ先が再起動したら、誰に何が返るか | OTP では元の呼び出し元に旧 PID の終了理由が返り、次の要求が新 PID に届いた。この違いから、返信権と発行済み要求を別々に保持する型を提案する。[OTP と一緒に設計するアクター言語](vm/OTP.md) |
 | どこに性能コストが現れるか | OTP の選択受信では、不一致メールが 0 件から 8,192 件になると、一致する 1 件あたりの仕事量が 6 から 8,198 reductions に増えた。自作 VM では単一タグの受信用にタグ別 FIFO を使う。[測定条件と設計判断](vm/PERFORMANCE.md) |
 | ハンドラの実装言語をまたいで更新できるか | Rust 製から C 製の Wasm ハンドラへ更新し、キューに残った要求を同じ PID で処理できた。Node.js、Chromium、Firefox で検証した。[Wasm ハンドラ交換の実験](experiments/portable/README.md) |
 
@@ -36,6 +37,7 @@ cargo test --locked --manifest-path vm/Cargo.toml
 | `just vm-wasm` / `just vm-python` | VM 自体の Wasm 実行と、他言語からの命令生成 | それぞれ Wasmtime と Rust の `wasm32-wasip1` ターゲット、または Rust と Python 3 |
 | `just vm-costs` | 整数演算、受信キュー滞留、命令数、負荷時の p99 | Erlang/OTP、Rust/Cargo |
 | `just lifecycle` | クラッシュ後の PID、更新前後の状態、待機中の要求、旧コードの回収 | Erlang/OTP 28.5（`escript`） |
+| `just otp-contract` | 問い合わせ中の窓口を更新した後、同じ呼び出し元が受け取る正常応答と子の終了理由 | Erlang/OTP 28.5（`escript`） |
 | `just processes` | 10,000 プロセスのメモリ、3 種類のメッセージの往復時間 | Erlang/OTP 28.5 |
 | `just native` | 同時 1 要求の往復時間と 10,000 待機タスクの RSS 増分 | Rust/Cargo 1.100.0、Tokio（`Cargo.lock` で固定） |
 | `just fuel` | 同じ Wasm 関数が、実行予算に応じて完走または trap すること | Wasmtime CLI 51.0.0 |

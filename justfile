@@ -1,6 +1,11 @@
 default:
     @just --list
 
+# 問い合わせ中の窓口を更新し、元の呼び出し元への成功・障害の配送を実 OTP で確認する
+otp-contract:
+    escript experiments/otp-contract/run.escript reply
+    escript experiments/otp-contract/run.escript crash
+
 # OTP JIT と native の整数演算、受信走査、自作 VM の命令数と応答遅延を測る
 vm-costs:
     escript experiments/beam_costs.escript
