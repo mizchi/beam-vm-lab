@@ -1,0 +1,8 @@
+# Store the count with a bias of 100. New processes start at logical zero.
+module 2 2 100
+migrate 1 100  # schema 1 -> 2: new_state = old_state + 100
+recv 10
+add
+addi -100
+send 21
+current

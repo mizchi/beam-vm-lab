@@ -1,0 +1,11 @@
+module 1 1 0
+spawn_watch 2
+const 3
+send 10
+recv 20
+emit 20
+recv 20
+emit 20
+recv 20
+emit 20
+halt

@@ -1,0 +1,18 @@
+# One worker. Restart once, then terminate after its next exit.
+module 1 1 1    # state is the number of remaining restarts
+spawn_watch 2
+emit 1         # peer is the new child
+const 7
+send 10        # child replies to this process
+recv 20
+emit 2         # forward the first reply to the observer
+recv down       # pc 6
+emit 3         # peer is the dead child, accumulator is the reason
+load
+jz 15
+addi -1
+store
+spawn_watch 2
+emit 1
+jump 6
+halt

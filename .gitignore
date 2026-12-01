@@ -1,3 +1,4 @@
 /experiments/native/target/
+/vm/target/
 /experiments/portable/build/
 erl_crash.dump

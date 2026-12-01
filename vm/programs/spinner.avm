@@ -1,0 +1,3 @@
+# Infinite calculation without a yield or receive instruction.
+module 3 1 0
+jump 0

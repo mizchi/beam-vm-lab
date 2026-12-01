@@ -1,6 +1,29 @@
 default:
     @just --list
 
+# 自作 VM で命令の中断、監督、コード世代の切り替えを検証する
+vm:
+    cargo run --quiet --locked --release --manifest-path vm/Cargo.toml -- demo vm/programs
+
+# VM の公開 API から配送・障害・更新の振る舞いを検証する
+vm-test:
+    cargo test --locked --manifest-path vm/Cargo.toml
+
+# 受信待ち 1 万体を追加したときのネイティブ VM の常駐メモリを測る
+vm-idle:
+    cargo run --quiet --locked --release --manifest-path vm/Cargo.toml --example idle
+
+# 同じ VM を Wasm にコンパイルし、同じ命令ファイルを実行する
+vm-wasm:
+    cargo build --locked --release --manifest-path vm/Cargo.toml --target-dir vm/target --target wasm32-wasip1
+    wasmtime run --dir vm/programs::programs vm/target/wasm32-wasip1/release/actor-vm.wasm demo programs
+
+# Python 構文で書いた受信とループを VM 命令に変換して実行する
+vm-python:
+    mkdir -p vm/target
+    python3 vm/examples/python/compile.py 2 vm/examples/python/countdown.py > vm/target/countdown.avm
+    cargo run --quiet --locked --release --manifest-path vm/Cargo.toml -- run 1 64 vm/examples/python/client.avm vm/target/countdown.avm
+
 # OTP でプロセスのメモリとメッセージ往復時間を測る
 processes:
     escript experiments/processes.escript

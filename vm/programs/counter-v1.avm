@@ -1,0 +1,5 @@
+module 2 1 0
+recv 10
+add            # state += message; accumulator = state
+send 20
+current        # tail call into the latest compatible image
