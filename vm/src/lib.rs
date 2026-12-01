@@ -1,4 +1,7 @@
+mod call;
 mod image;
+
+pub use call::{Failure, Request, Response};
 
 pub use image::{Image, ModuleId};
 use image::{Op, Tag};
@@ -35,6 +38,7 @@ pub struct Slice {
 struct Message {
     from: Pid,
     value: i64,
+    request: Option<Request>,
 }
 
 struct Process {
@@ -47,6 +51,10 @@ struct Process {
     // recv has exactly one tag; a FIFO per tag avoids searching unrelated mail.
     mail: HashMap<Tag, VecDeque<Message>>,
     waiting: Option<Tag>,
+    incoming: Option<Request>,
+    pending: Option<Request>,
+    failure: Option<Failure>,
+    paused: bool,
 }
 
 struct Versions {
@@ -55,11 +63,14 @@ struct Versions {
 }
 
 #[repr(i64)]
-enum Reason {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
     Normal = 0,
     Fail = 1,
     Overflow = 2,
     SpawnFailed = 3,
+    Killed = 4,
+    NoProcess = 5,
 }
 
 enum Step {
@@ -75,6 +86,11 @@ pub struct Vm {
     ready: VecDeque<Pid>,
     last_pid: u32,
     output: Vec<Output>,
+    services: HashMap<u16, Pid>,
+    // Only actors with outstanding calls have an entry. Target exit visits its own callers.
+    callers: HashMap<Pid, HashMap<u64, Pid>>,
+    last_request: u64,
+    responses: Vec<Response>,
 }
 
 impl Vm {
@@ -86,6 +102,10 @@ impl Vm {
             ready: VecDeque::new(),
             last_pid: 0,
             output: Vec::new(),
+            services: HashMap::new(),
+            callers: HashMap::new(),
+            last_request: 0,
+            responses: Vec::new(),
         }
     }
 
@@ -162,6 +182,10 @@ impl Vm {
                 watcher,
                 mail: HashMap::new(),
                 waiting: None,
+                incoming: None,
+                pending: None,
+                failure: None,
+                paused: false,
             },
         );
         self.ready.push_back(pid);
@@ -175,6 +199,7 @@ impl Vm {
             Message {
                 from: Pid::HOST,
                 value,
+                request: None,
             },
         )
     }
@@ -186,7 +211,9 @@ impl Vm {
         process.mail.entry(tag).or_default().push_back(message);
         if process.waiting == Some(tag) {
             process.waiting = None;
-            self.ready.push_back(to);
+            if !process.paused {
+                self.ready.push_back(to);
+            }
         }
         true
     }
@@ -199,6 +226,59 @@ impl Vm {
         self.processes.len()
     }
 
+    pub fn bind(&mut self, slot: u16, pid: Pid) -> bool {
+        if !self.processes.contains_key(&pid) {
+            return false;
+        }
+        self.services.insert(slot, pid);
+        true
+    }
+
+    pub fn pause(&mut self, pid: Pid) -> bool {
+        let Some(process) = self.processes.get_mut(&pid) else {
+            return false;
+        };
+        process.paused = true;
+        self.ready.retain(|ready| *ready != pid);
+        true
+    }
+
+    pub fn resume(&mut self, pid: Pid) -> bool {
+        let Some(process) = self.processes.get_mut(&pid) else {
+            return false;
+        };
+        if process.paused && process.waiting.is_none() && process.pending.is_none() {
+            self.ready.push_back(pid);
+        }
+        process.paused = false;
+        true
+    }
+
+    pub fn kill(&mut self, pid: Pid) -> bool {
+        if !self.processes.contains_key(&pid) {
+            return false;
+        }
+        self.ready.retain(|ready| *ready != pid);
+        self.exit(pid, Reason::Killed);
+        true
+    }
+
+    fn exit(&mut self, pid: Pid, reason: Reason) {
+        let dead = self.processes.remove(&pid).unwrap();
+        self.fail_calls(pid, dead.pending, reason);
+        if let Some(watcher) = dead.watcher {
+            self.deliver(
+                watcher,
+                Tag::Down,
+                Message {
+                    from: pid,
+                    value: reason as i64,
+                    request: None,
+                },
+            );
+        }
+    }
+
     /// Run at most one quantum, even if the program contains an infinite jump.
     pub fn dispatch(&mut self) -> Option<Slice> {
         let pid = self.ready.pop_front()?;
@@ -206,19 +286,7 @@ impl Vm {
             match self.step(pid) {
                 Step::Continue => continue,
                 Step::Wait => (),
-                Step::Exit(reason) => {
-                    let dead = self.processes.remove(&pid).unwrap();
-                    if let Some(watcher) = dead.watcher {
-                        self.deliver(
-                            watcher,
-                            Tag::Down,
-                            Message {
-                                from: pid,
-                                value: reason as i64,
-                            },
-                        );
-                    }
-                }
+                Step::Exit(reason) => self.exit(pid, reason),
             }
             return Some(Slice {
                 pid,
@@ -262,6 +330,31 @@ impl Vm {
                 };
                 process.acc = message.value;
                 process.peer = message.from;
+                if let Some(request) = message.request {
+                    if process.incoming.is_some() {
+                        return Step::Exit(Reason::Fail);
+                    }
+                    process.incoming = Some(request);
+                    process.failure = None;
+                }
+            }
+            Op::Request(slot, tag) => {
+                let value = process.acc;
+                return self.request_from(pid, slot, tag, value);
+            }
+            Op::Reply(tag) | Op::ReplyDown(tag) => {
+                let Some(request) = process.incoming.take() else {
+                    return Step::Exit(Reason::Fail);
+                };
+                let result = if matches!(op, Op::ReplyDown(_)) {
+                    let Some(failure) = process.failure.take() else {
+                        return Step::Exit(Reason::Fail);
+                    };
+                    Err(failure)
+                } else {
+                    Ok(process.acc)
+                };
+                self.finish_request(request, tag, result);
             }
             Op::Send(tag) => {
                 let peer = process.peer;
@@ -274,7 +367,15 @@ impl Vm {
                         value,
                     });
                 } else {
-                    self.deliver(peer, Tag::User(tag), Message { from: pid, value });
+                    self.deliver(
+                        peer,
+                        Tag::User(tag),
+                        Message {
+                            from: pid,
+                            value,
+                            request: None,
+                        },
+                    );
                 }
             }
             Op::Emit(tag) => {
@@ -301,24 +402,31 @@ impl Vm {
             }
             Op::Current => {
                 let next = &self.modules[&process.code.module].current;
-                if !Rc::ptr_eq(&process.code, next) {
-                    let migrated = if process.code.schema == next.schema {
-                        Some(process.state)
-                    } else {
-                        next.migration
-                            .filter(|(from, _)| *from == process.code.schema)
-                            .and_then(|(_, offset)| process.state.checked_add(offset))
-                    };
-                    if let Some(state) = migrated {
-                        process.state = state;
-                        process.code = Rc::clone(next);
-                    }
-                }
+                process.adopt(next);
                 process.pc = 0;
             }
             Op::Halt => return Step::Exit(Reason::Normal),
             Op::Fail => return Step::Exit(Reason::Fail),
         }
         Step::Continue
+    }
+}
+
+impl Process {
+    fn adopt(&mut self, next: &Rc<Image>) -> bool {
+        if Rc::ptr_eq(&self.code, next) {
+            return true;
+        }
+        let state = if self.code.schema == next.schema {
+            Some(self.state)
+        } else {
+            next.migration
+                .filter(|(from, _)| *from == self.code.schema)
+                .and_then(|(_, offset)| self.state.checked_add(offset))
+        };
+        let Some(state) = state else { return false };
+        self.state = state;
+        self.code = Rc::clone(next);
+        true
     }
 }

@@ -1,0 +1,6 @@
+module 12 1 0
+# Announce each incarnation to the host registry; restart only after DOWN.
+spawn_watch 11
+emit 1
+recv down
+jump 0

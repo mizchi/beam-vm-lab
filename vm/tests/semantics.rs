@@ -1,4 +1,4 @@
-use actor_vm::{Image, Vm};
+use actor_vm::{Failure, Image, Pid, Reason, Vm};
 use std::num::NonZeroUsize;
 
 fn machine(quantum: usize) -> Vm {
@@ -150,4 +150,90 @@ fn loader_rejects_bad_control_flow_before_installation() {
     for body in ["jump 2", "const 7", "jz 2\nhalt", "unknown\nhalt"] {
         assert!(Image::parse(&format!("module 1 1 0\n{body}")).is_err());
     }
+}
+
+const BROKER: &str = include_str!("../../gateway/programs/broker-v1.avm");
+const WORKER: &str = include_str!("../../gateway/programs/counter.avm");
+
+fn paused_worker(vm: &mut Vm) -> Pid {
+    install(vm, BROKER);
+    install(vm, WORKER);
+    let worker = vm.spawn(11).unwrap();
+    assert!(vm.bind(1, worker) && vm.pause(worker));
+    worker
+}
+
+#[test]
+fn disconnect_abandons_only_its_reply_and_does_not_replay_or_undo_sent_work() {
+    let mut vm = machine(2);
+    let worker = paused_worker(&mut vm);
+    let first = vm.spawn(10).unwrap();
+    let second = vm.spawn(10).unwrap();
+    let gone = vm.request(first, 1, 7).unwrap();
+    let live = vm.request(second, 1, 3).unwrap();
+    until_idle(&mut vm);
+    assert_eq!(vm.outstanding(worker), 2);
+    assert!(vm.kill(first));
+    assert_eq!(vm.outstanding(worker), 1);
+    let abandoned = vm.take_responses();
+    assert_eq!(abandoned.len(), 1);
+    assert_eq!(abandoned[0].request, gone);
+    assert_eq!(
+        abandoned[0].result.unwrap_err(),
+        Failure {
+            pid: first,
+            reason: Reason::Killed
+        }
+    );
+    assert!(vm.resume(worker));
+    until_idle(&mut vm);
+    let replies = vm.take_responses();
+    assert_eq!(replies.len(), 1);
+    assert_eq!((replies[0].request, replies[0].result), (live, Ok(10)));
+    assert_eq!(vm.outstanding(worker), 0);
+}
+
+#[test]
+fn rejected_pending_upgrade_keeps_the_old_callback_and_both_request_handles() {
+    let mut vm = machine(4);
+    let worker = paused_worker(&mut vm);
+    let broker = vm.spawn(10).unwrap();
+    let request = vm.request(broker, 1, 9).unwrap();
+    until_idle(&mut vm);
+    install(
+        &mut vm,
+        &BROKER
+            .replace("module 10 1", "module 10 99")
+            .replace("reply 1", "reply 99"),
+    );
+    assert!(!vm.upgrade_pending(broker));
+    assert!(vm.resume(worker));
+    until_idle(&mut vm);
+    let replies = vm.take_responses();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(
+        (replies[0].request, replies[0].tag, replies[0].result),
+        (request, 1, Ok(9))
+    );
+}
+
+#[test]
+fn reply_before_exit_is_terminal_and_a_later_call_observes_the_dead_pid() {
+    let mut vm = machine(8);
+    install(&mut vm, "module 11 1 0\nrecv 1\nreply 1\nfail");
+    let worker = vm.spawn(11).unwrap();
+    let first = vm.request(worker, 1, 7).unwrap();
+    until_idle(&mut vm);
+    let later = vm.request(worker, 1, 1).unwrap();
+    let replies = vm.take_responses();
+    assert_eq!(replies.len(), 2);
+    assert_eq!((replies[0].request, replies[0].result), (first, Ok(7)));
+    assert_eq!(replies[1].request, later);
+    assert_eq!(
+        replies[1].result.unwrap_err(),
+        Failure {
+            pid: worker,
+            reason: Reason::NoProcess
+        }
+    );
 }

@@ -1,6 +1,15 @@
 default:
     @just --list
 
+# ローカルの WebSocket ゲートウェイを起動する
+gateway port="8080":
+    cargo run --quiet --locked --release --manifest-path gateway/Cargo.toml -- {{port}}
+
+# 実接続で更新・障害・切断を再現する。引数は追加の待機接続数
+gateway-test idle="0":
+    cargo build --quiet --locked --release --manifest-path gateway/Cargo.toml --target-dir gateway/target --bins --examples
+    gateway/target/release/examples/probe gateway/target/release/actor-gateway {{idle}}
+
 # 問い合わせ中の窓口を更新し、元の呼び出し元への成功・障害の配送を実 OTP で確認する
 otp-contract:
     escript experiments/otp-contract/run.escript reply

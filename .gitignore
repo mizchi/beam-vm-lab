@@ -2,3 +2,4 @@
 /vm/target/
 /experiments/portable/build/
 erl_crash.dump
+/gateway/target/

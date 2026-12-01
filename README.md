@@ -15,6 +15,8 @@ cargo test --locked --manifest-path vm/Cargo.toml
 
 デモでは無限ループする子とカウンタが同じスレッドで動く。コード更新時には PID 3 が旧版で 9、新版で 12 と応答する。続けてカウンタを異常終了させると Supervisor が PID 4 を起動し、初期状態から最初の加算に 1 と応答する。[ゲストの Supervisor](vm/programs/supervisor.avm)・[VM の命令と実装範囲](vm/README.md)
 
+WebSocket を実際につなぐ試作は `just gateway-test` で動く。問い合わせ中の窓口を更新し、元の接続に新版から成功または旧 PID の終了理由が届くことを検査する。[ゲートウェイと Linux での 1 万接続の実測](gateway/README.md)
+
 ## 調査で分かったこと
 
 | 問い | 結果 |
@@ -25,7 +27,7 @@ cargo test --locked --manifest-path vm/Cargo.toml
 | どこに性能コストが現れるか | OTP の選択受信では、不一致メールが 0 件から 8,192 件になると、一致する 1 件あたりの仕事量が 6 から 8,198 reductions に増えた。自作 VM では単一タグの受信用にタグ別 FIFO を使う。[測定条件と設計判断](vm/PERFORMANCE.md) |
 | ハンドラの実装言語をまたいで更新できるか | Rust 製から C 製の Wasm ハンドラへ更新し、キューに残った要求を同じ PID で処理できた。Node.js、Chromium、Firefox で検証した。[Wasm ハンドラ交換の実験](experiments/portable/README.md) |
 
-背景と選択肢は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。自作 VM の現在の範囲は単一スレッド、64 ビット整数の状態とメッセージ、単一タグの選択受信、親による一方向監視。関数呼び出しフレームや複合値を扱うための課題は [VM の設計メモ](vm/README.md#現在の範囲) に記録している。
+背景と選択肢は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。自作 VM の現在の範囲は単一スレッド、64 ビット整数の状態とメッセージ、単一タグの選択受信、親による子の監視と要求単位の終了通知。関数呼び出しフレームや複合値を扱うための課題は [VM の設計メモ](vm/README.md#現在の範囲) に記録している。
 
 ## 実験を動かす
 
@@ -33,6 +35,7 @@ cargo test --locked --manifest-path vm/Cargo.toml
 
 | コマンド | 観測するもの | 確認した環境 |
 | --- | --- | --- |
+| `just gateway` / `just gateway-test 10000` | WebSocket の待機 1 万接続、更新中の応答・障害、切断後の配送 | Rust/Cargo、Linux（RSS 測定） |
 | `just vm` / `just vm-test` | 自作 VM のデモと振る舞いのテスト | Rust/Cargo |
 | `just vm-wasm` / `just vm-python` | VM 自体の Wasm 実行と、他言語からの命令生成 | それぞれ Wasmtime と Rust の `wasm32-wasip1` ターゲット、または Rust と Python 3 |
 | `just vm-costs` | 整数演算、受信キュー滞留、命令数、負荷時の p99 | Erlang/OTP、Rust/Cargo |

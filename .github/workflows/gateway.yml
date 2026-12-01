@@ -1,0 +1,17 @@
+name: Linux gateway
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  websocket:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: cargo test --locked --manifest-path vm/Cargo.toml
+      - name: Exercise in-flight upgrades on 10,000 idle WebSockets
+        run: |
+          ulimit -n 65536
+          cargo build --locked --release --manifest-path gateway/Cargo.toml --bins --examples
+          gateway/target/release/examples/probe gateway/target/release/actor-gateway 10000
