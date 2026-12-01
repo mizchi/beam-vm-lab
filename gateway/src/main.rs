@@ -1,4 +1,6 @@
+mod deployment;
 use actor_vm::{Image, Pid, Request, Response, Vm};
+use deployment::Deployment;
 use futures_util::{SinkExt, StreamExt};
 use std::{cell::RefCell, collections::HashMap, error::Error, num::NonZeroUsize, rc::Rc};
 use tokio::{
@@ -23,13 +25,16 @@ struct Gateway {
     counter: Pid,
     clients: HashMap<Request, oneshot::Sender<Response>>,
     upgraded: bool,
+    deployment: Option<Deployment>,
 }
 
 impl Gateway {
-    fn new(spin: bool) -> Result<Self, AnyError> {
+    fn new(spin: bool, deployment: Option<Deployment>) -> Result<Self, AnyError> {
         let mut vm = Vm::new(NonZeroUsize::new(64).unwrap());
+        if deployment.is_none() {
+            vm.install(Image::parse(include_str!("../programs/broker-v1.avm"))?)?;
+        }
         for source in [
-            include_str!("../programs/broker-v1.avm"),
             include_str!("../programs/counter.avm"),
             include_str!("../programs/supervisor.avm"),
         ] {
@@ -47,13 +52,37 @@ impl Gateway {
             vm.install(Image::parse(include_str!("../../vm/programs/spinner.avm"))?)?;
             vm.spawn(3)?;
         }
-        Ok(Self {
+        let mut host = Self {
             vm,
             supervisor,
             counter,
             clients: HashMap::new(),
             upgraded: false,
-        })
+            deployment,
+        };
+        host.reconcile()?;
+        Ok(host)
+    }
+
+    fn reconcile(&mut self) -> Result<(), AnyError> {
+        if let Some(controller) = &mut self.deployment {
+            controller.tick(&mut self.vm)?;
+        }
+        Ok(())
+    }
+
+    fn open_broker(&mut self) -> Result<Pid, &'static str> {
+        match &mut self.deployment {
+            Some(controller) => controller.spawn(&mut self.vm),
+            None => self.vm.spawn(BROKER),
+        }
+    }
+
+    fn close_broker(&mut self, pid: Pid) {
+        if let Some(controller) = &mut self.deployment {
+            controller.forget(pid);
+        }
+        self.vm.kill(pid);
     }
 
     // Limit each batch so the network reactor runs even with an always-ready guest.
@@ -71,6 +100,12 @@ impl Gateway {
                 && self.vm.bind(COUNTER_SLOT, output.peer)
             {
                 self.counter = output.peer;
+            }
+        }
+        if let Some(controller) = &mut self.deployment {
+            for (pid, reason) in self.vm.take_pinned_exits() {
+                controller.broker_exited(pid, reason);
+                controller.forget(pid);
             }
         }
         for response in self.vm.take_responses() {
@@ -103,6 +138,7 @@ impl Gateway {
             "hold" if self.vm.pause(pid) => format!("held {}", pid.number()),
             "release" if self.vm.resume(pid) => format!("released {}", pid.number()),
             "crash" if self.vm.kill(pid) => format!("killed {}", pid.number()),
+            "upgrade" if self.deployment.is_some() => "error use deployctl apply".into(),
             "upgrade" => {
                 let start = std::time::Instant::now();
                 let migrated = self.upgrade()?;
@@ -148,7 +184,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.gateway.borrow_mut().vm.kill(self.broker);
+        self.gateway.borrow_mut().close_broker(self.broker);
         self.wake.notify_one();
     }
 }
@@ -190,7 +226,7 @@ async fn serve(
         Some(config),
     )
     .await?;
-    let broker = gateway.borrow_mut().vm.spawn(BROKER)?;
+    let broker = gateway.borrow_mut().open_broker()?;
     let session = Session {
         broker,
         gateway,
@@ -199,6 +235,7 @@ async fn serve(
     session.wake.notify_one();
     let mut pending: Option<oneshot::Receiver<Response>> = None;
     loop {
+        let mut broker_dead = false;
         let text = tokio::select! {
             frame = ws.next() => match frame.transpose()? {
                 Some(Message::Text(command)) => {
@@ -214,10 +251,16 @@ async fn serve(
             },
             response = async { pending.as_mut().unwrap().await }, if pending.is_some() => {
                 pending = None;
-                format_response(response?)
+                let response = response?;
+                broker_dead = response.result.is_err_and(|e| e.pid == broker);
+                format_response(response)
             }
         };
         ws.send(Message::text(text)).await?;
+        if broker_dead {
+            ws.close(None).await?;
+            break;
+        }
     }
     Ok(())
 }
@@ -226,20 +269,42 @@ async fn serve(
 async fn main() -> Result<(), AnyError> {
     let mut args = std::env::args().skip(1);
     let port: u16 = args.next().as_deref().unwrap_or("8080").parse()?;
-    let spin = match args.next().as_deref() {
-        None => false,
-        Some("--spin") => true,
-        _ => return Err("expected [PORT] [--spin]".into()),
-    };
-    if args.next().is_some() {
-        return Err("expected [PORT] [--spin]".into());
+    let mut spin = false;
+    let mut directory = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--spin" => spin = true,
+            "--deployment-dir" if directory.is_none() => {
+                directory = Some(std::path::PathBuf::from(
+                    args.next().ok_or("expected deployment directory")?,
+                ));
+            }
+            _ => return Err("expected [PORT] [--spin] [--deployment-dir DIR]".into()),
+        }
     }
-    let host = Rc::new(RefCell::new(Gateway::new(spin)?));
+    let managed = directory.is_some();
+    let host = Rc::new(RefCell::new(Gateway::new(
+        spin,
+        directory.map(Deployment::open).transpose()?,
+    )?));
     let wake = Rc::new(Notify::new());
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     println!("ws://{}", listener.local_addr()?);
     LocalSet::new()
         .run_until(async {
+            if managed {
+                let controller = host.clone();
+                spawn_local(async move {
+                    let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    loop {
+                        tick.tick().await;
+                        if let Err(error) = controller.borrow_mut().reconcile() {
+                            eprintln!("deployment: {error}");
+                        }
+                    }
+                });
+            }
             let vm = host.clone();
             let notified = wake.clone();
             spawn_local(async move {

@@ -17,6 +17,8 @@ cargo test --locked --manifest-path vm/Cargo.toml
 
 WebSocket を実際につなぐ試作は `just gateway-test` で動く。問い合わせ中の窓口を更新し、元の接続に新版から成功または旧 PID の終了理由が届くことを検査する。[ゲートウェイの動かし方](gateway/README.md)・[耐障害性・性能・ホットスワップの評価](gateway/EVALUATION.md)
 
+ゲストのリリースは `just deployment-test` で試せる。manifest を適用し、窓口一つで新版を試してから全体に広げる。アイドル接続と保留要求を維持した連続更新、切り戻しまで実装している。[Deployment の操作と保証](gateway/deploy/README.md)
+
 ## 調査で分かったこと
 
 | 問い | 結果 |

@@ -44,6 +44,10 @@ fn number<T: FromStr>(word: &str, line: usize) -> Result<T, String> {
 }
 
 impl Image {
+    pub fn module_id(&self) -> ModuleId {
+        self.module
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut lines = text.lines().enumerate().filter_map(|(i, line)| {
             let code = line.split('#').next()?.trim();

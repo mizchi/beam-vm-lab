@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialOrd, PartialEq)]
 pub struct Pid(u32);
 
 impl Pid {
@@ -43,6 +43,7 @@ struct Message {
 
 struct Process {
     code: Rc<Image>,
+    pinned: bool,
     pc: usize,
     state: i64,
     acc: i64,
@@ -91,6 +92,7 @@ pub struct Vm {
     callers: HashMap<Pid, HashMap<u64, Pid>>,
     last_request: u64,
     responses: Vec<Response>,
+    pinned_exits: Vec<(Pid, Reason)>,
 }
 
 impl Vm {
@@ -106,6 +108,7 @@ impl Vm {
             callers: HashMap::new(),
             last_request: 0,
             responses: Vec::new(),
+            pinned_exits: Vec::new(),
         }
     }
 
@@ -168,15 +171,35 @@ impl Vm {
         id: ModuleId,
         watcher: Option<Pid>,
     ) -> Result<Pid, &'static str> {
-        let code = &self.modules.get(&id).ok_or("unknown module")?.current;
+        let code = self
+            .modules
+            .get(&id)
+            .ok_or("unknown module")?
+            .current
+            .clone();
+        self.spawn_image(code, watcher, false)
+    }
+
+    /// The release controller alone selects the code generation for this actor.
+    pub fn spawn_pinned(&mut self, code: Rc<Image>) -> Result<Pid, &'static str> {
+        self.spawn_image(code, None, true)
+    }
+
+    fn spawn_image(
+        &mut self,
+        code: Rc<Image>,
+        watcher: Option<Pid>,
+        pinned: bool,
+    ) -> Result<Pid, &'static str> {
         self.last_pid = self.last_pid.checked_add(1).ok_or("PID space exhausted")?;
         let pid = Pid(self.last_pid);
         self.processes.insert(
             pid,
             Process {
-                code: Rc::clone(code),
+                pinned,
                 pc: 0,
                 state: code.initial,
+                code,
                 acc: 0,
                 peer: Pid::HOST,
                 watcher,
@@ -234,6 +257,32 @@ impl Vm {
         true
     }
 
+    /// An idle actor can restart at a matching entry receive. A pending call
+    /// resumes at the new response handler; its request ID and reply address survive.
+    pub fn migrate_pinned(&mut self, pid: Pid, next: &Rc<Image>) -> Result<bool, &'static str> {
+        let process = self.processes.get_mut(&pid).ok_or("actor exited")?;
+        if !process.pinned || process.code.module != next.module {
+            return Err("module or deployment ownership mismatch");
+        }
+        if process.pending.is_some() {
+            if next.on_response.is_none() {
+                return Err("missing response handlers");
+            }
+        } else if process.pc == 0 && process.incoming.is_none() {
+            if !matches!((process.code.ops.first(), next.ops.first()),
+                (Some(Op::Receive(a)), Some(Op::Receive(b))) if a == b)
+            {
+                return Err("incompatible entry receive");
+            }
+        } else {
+            return Ok(false); // A later scheduler slice can reach a migration boundary.
+        }
+        if !process.adopt(next) {
+            return Err("state migration rejected");
+        }
+        Ok(true)
+    }
+
     pub fn pause(&mut self, pid: Pid) -> bool {
         let Some(process) = self.processes.get_mut(&pid) else {
             return false;
@@ -263,8 +312,15 @@ impl Vm {
         true
     }
 
+    pub fn take_pinned_exits(&mut self) -> Vec<(Pid, Reason)> {
+        std::mem::take(&mut self.pinned_exits)
+    }
+
     fn exit(&mut self, pid: Pid, reason: Reason) {
         let dead = self.processes.remove(&pid).unwrap();
+        if dead.pinned {
+            self.pinned_exits.push((pid, reason));
+        }
         self.fail_calls(pid, dead.pending, reason);
         if let Some(watcher) = dead.watcher {
             self.deliver(
@@ -401,8 +457,10 @@ impl Vm {
                 }
             }
             Op::Current => {
-                let next = &self.modules[&process.code.module].current;
-                process.adopt(next);
+                if !process.pinned {
+                    let next = &self.modules[&process.code.module].current;
+                    process.adopt(next);
+                }
                 process.pc = 0;
             }
             Op::Halt => return Step::Exit(Reason::Normal),

@@ -1,4 +1,6 @@
 //! Run against a fresh gateway process per scenario. All sockets use the public protocol.
+#[path = "probe/deployment.rs"]
+mod deployment;
 #[path = "probe/evaluation.rs"]
 mod evaluation;
 
@@ -38,6 +40,10 @@ impl Server {
         if spin {
             child.arg("--spin");
         }
+        Self::launch(child)
+    }
+
+    fn launch(mut child: Command) -> Result<(Self, String), AnyError> {
         let mut server = Server(child.stdout(Stdio::piped()).spawn()?);
         let mut url = String::new();
         BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut url)?;
@@ -189,6 +195,9 @@ async fn main() -> Result<(), AnyError> {
         .next()
         .ok_or("expected GATEWAY_BINARY [IDLE_CONNECTIONS]")?;
     let mode = args.next();
+    if mode.as_deref() == Some("deployment") {
+        return deployment::run(Path::new(&executable)).await;
+    }
     if mode.as_deref() == Some("evaluate") {
         return evaluation::run(Path::new(&executable)).await;
     }

@@ -5,6 +5,13 @@ default:
 gateway port="8080":
     cargo run --quiet --locked --release --manifest-path gateway/Cargo.toml -- {{port}}
 
+# ローカルの desired.json を監視してゲストを段階更新する
+gateway-managed $directory port="8080":
+    cargo run --quiet --locked --release --manifest-path gateway/Cargo.toml -- {{port}} --deployment-dir "$directory"
+
+# 宣言の適用、カナリア、連続更新・切り戻しを実接続で検証する
+deployment-test: (gateway-test "deployment")
+
 # 実接続で更新・障害・切断を再現する。引数は追加の待機接続数
 gateway-test idle="0":
     cargo build --quiet --locked --release --manifest-path gateway/Cargo.toml --target-dir gateway/target --bins --examples

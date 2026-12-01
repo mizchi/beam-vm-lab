@@ -1,0 +1,14 @@
+{
+  "apiVersion": "beam-vm-lab/v1alpha1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "broker"
+  },
+  "spec": {
+    "image": "../programs/broker-v2.avm",
+    "replyTag": 2,
+    "batchSize": 16,
+    "canary": 1,
+    "sha256": "481f833061fa211a34174ae5b76e2e002f5a3d39fc66433b6be3cb20d9af6827"
+  }
+}

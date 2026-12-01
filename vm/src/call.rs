@@ -133,6 +133,9 @@ impl Vm {
         let Some(process) = self.processes.get_mut(&pid) else {
             return false;
         };
+        if process.pinned {
+            return false;
+        }
         let latest = &self.modules[&process.code.module].current;
         process.pending.is_some() && latest.on_response.is_some() && process.adopt(latest)
     }
