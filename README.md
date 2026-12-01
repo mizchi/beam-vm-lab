@@ -1,14 +1,30 @@
-# beam-runtime-lab
+# beam-vm-lab
 
-多数の軽量プロセスを動かしながら、障害を一つの子に閉じ込め、状態を持ったままコードを更新するには何が必要か。Erlang/OTP を基準に、Rust と WebAssembly で同じ保証を実現するときの費用を調べる。
+Erlang の軽量プロセス、Supervisor、ホットコード更新を、他の言語から使える VM にどう実装するか。Erlang/OTP 28.5 のソースと実機で振る舞いを調べ、その一部を Rust 標準ライブラリで実装した。VM は独自の命令を解釈し、ネイティブと WebAssembly の両方で同じゲストプログラムを動かせる。
 
-**[スクラッチ実装のアクター VM](vm/README.md)** はこの問いに対する動く実装である。Rust 標準ライブラリで命令実行、スケジューリング、メール配送、終了通知、コード世代を実装した。Supervisor はゲストプログラムとして動く。`just vm` でネイティブ実行、`just vm-wasm` で同じ VM を Wasm 上で実行できる。
+## 最初に動かす
 
-設計と実測の概要は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。
+Rust/Cargo だけでデモとテストを実行できる。手元で確認したコンパイラは Rust 1.100.0。
 
-[BEAM の性能コストと自作 VM の設計判断](vm/PERFORMANCE.md) では、整数表現、メールボックスの滞留、自作 VM の命令数と実行予算を個別に測った。
+```sh
+git clone https://github.com/mizchi/beam-vm-lab.git
+cd beam-vm-lab
+cargo run --release --locked --manifest-path vm/Cargo.toml -- demo vm/programs
+cargo test --locked --manifest-path vm/Cargo.toml
+```
 
-[OTP を使わずに Rust から C へ更新する実験](experiments/portable/README.md) では、同じ Wasm バイナリを Node.js とブラウザで動かし、PID、待ち行列、状態がどこまで引き継がれるかを検証した。
+デモでは無限ループする子とカウンタが同じスレッドで動く。コード更新時には PID 3 が旧版で 9、新版で 12 と応答する。続けてカウンタを異常終了させると Supervisor が PID 4 を起動し、初期状態から最初の加算に 1 と応答する。[ゲストの Supervisor](vm/programs/supervisor.avm)・[VM の命令と実装範囲](vm/README.md)
+
+## 調査で分かったこと
+
+| 問い | 結果 |
+| --- | --- |
+| どこまで VM が担うと、他言語に監督を持ち出せるか | VM に命令予算、メール配送、子の生成と終了通知を置いた。「子が落ちたら一度だけ再起動する」はゲストの命令で書けた。Python 構文の小さな言語も同じ VM を使う。[設計と実装](vm/README.md) |
+| 障害復旧とコード更新で、何を引き継ぐか | OTP の実験では、再起動で PID が変わりカウンタは 41 から 0 に戻った。ホット更新では同じ PID とキューを保ち、状態を整数から map に変換できた。[OTP の実装と再現実験](research_notes/BEAM%20の設計と実測/lifecycle.md) |
+| どこに性能コストが現れるか | OTP の選択受信では、不一致メールが 0 件から 8,192 件になると、一致する 1 件あたりの仕事量が 6 から 8,198 reductions に増えた。自作 VM では単一タグの受信用にタグ別 FIFO を使う。[測定条件と設計判断](vm/PERFORMANCE.md) |
+| ハンドラの実装言語をまたいで更新できるか | Rust 製から C 製の Wasm ハンドラへ更新し、キューに残った要求を同じ PID で処理できた。Node.js、Chromium、Firefox で検証した。[Wasm ハンドラ交換の実験](experiments/portable/README.md) |
+
+背景と選択肢は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。自作 VM の現在の範囲は単一スレッド、64 ビット整数の状態とメッセージ、単一タグの選択受信、親による一方向監視。関数呼び出しフレームや複合値を扱うための課題は [VM の設計メモ](vm/README.md#現在の範囲) に記録している。
 
 ## 実験を動かす
 
@@ -16,6 +32,9 @@
 
 | コマンド | 観測するもの | 確認した環境 |
 | --- | --- | --- |
+| `just vm` / `just vm-test` | 自作 VM のデモと振る舞いのテスト | Rust/Cargo |
+| `just vm-wasm` / `just vm-python` | VM 自体の Wasm 実行と、他言語からの命令生成 | それぞれ Wasmtime と Rust の `wasm32-wasip1` ターゲット、または Rust と Python 3 |
+| `just vm-costs` | 整数演算、受信キュー滞留、命令数、負荷時の p99 | Erlang/OTP、Rust/Cargo |
 | `just lifecycle` | クラッシュ後の PID、更新前後の状態、待機中の要求、旧コードの回収 | Erlang/OTP 28.5（`escript`） |
 | `just processes` | 10,000 プロセスのメモリ、3 種類のメッセージの往復時間 | Erlang/OTP 28.5 |
 | `just native` | 同時 1 要求の往復時間と 10,000 待機タスクの RSS 増分 | Rust/Cargo 1.100.0、Tokio（`Cargo.lock` で固定） |
