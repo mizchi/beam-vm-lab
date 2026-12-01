@@ -237,3 +237,52 @@ fn reply_before_exit_is_terminal_and_a_later_call_observes_the_dead_pid() {
         }
     );
 }
+
+#[test]
+fn an_idle_broker_pins_v1_and_delays_installing_the_third_generation() {
+    let mut vm = machine(8);
+    let worker = paused_worker(&mut vm);
+    let broker = vm.spawn(10).unwrap();
+    until_idle(&mut vm);
+    let v2 = include_str!("../../gateway/programs/broker-v2.avm");
+    let v3 = v2
+        .replace("module 10 2", "module 10 3")
+        .replace("migrate 1 0", "migrate 2 0");
+    install(&mut vm, v2);
+    assert!(!vm.upgrade_pending(broker));
+    assert!(!vm.soft_purge(10));
+    assert!(vm.install(Image::parse(&v3).unwrap()).is_err());
+    assert!(vm.resume(worker));
+    let req = vm.request(broker, 1, 1).unwrap();
+    until_idle(&mut vm);
+    let replies = vm.take_responses();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(
+        (replies[0].request, replies[0].tag, replies[0].result),
+        (req, 2, Ok(1))
+    );
+    assert!(vm.soft_purge(10));
+    install(&mut vm, &v3);
+}
+
+#[test]
+fn a_counter_outlives_its_supervisor_but_has_no_replacement_on_later_failure() {
+    let mut vm = machine(8);
+    install(&mut vm, WORKER);
+    install(
+        &mut vm,
+        include_str!("../../gateway/programs/supervisor.avm"),
+    );
+    let supervisor = vm.spawn(12).unwrap();
+    until_idle(&mut vm);
+    let worker = vm.take_output()[0].peer;
+    assert!(vm.kill(supervisor));
+    let req = vm.request(worker, 1, 7).unwrap();
+    until_idle(&mut vm);
+    let reply = vm.take_responses()[0];
+    assert_eq!((reply.request, reply.result), (req, Ok(7)));
+    assert!(vm.kill(worker));
+    until_idle(&mut vm);
+    assert_eq!(vm.live_processes(), 0);
+    assert!(vm.take_output().is_empty());
+}

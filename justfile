@@ -10,6 +10,9 @@ gateway-test idle="0":
     cargo build --quiet --locked --release --manifest-path gateway/Cargo.toml --target-dir gateway/target --bins --examples
     gateway/target/release/examples/probe gateway/target/release/actor-gateway {{idle}}
 
+# 連続障害、通信中の負荷、1 万件の保留要求の一斉更新を測定する
+gateway-eval: (gateway-test "evaluate")
+
 # 問い合わせ中の窓口を更新し、元の呼び出し元への成功・障害の配送を実 OTP で確認する
 otp-contract:
     escript experiments/otp-contract/run.escript reply

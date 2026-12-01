@@ -1,4 +1,7 @@
 //! Run against a fresh gateway process per scenario. All sockets use the public protocol.
+#[path = "probe/evaluation.rs"]
+mod evaluation;
+
 use futures_util::{SinkExt, StreamExt};
 use std::{
     error::Error,
@@ -29,13 +32,13 @@ impl Drop for Server {
 }
 
 impl Server {
-    fn start(path: &Path) -> Result<(Self, String), AnyError> {
-        let mut server = Server(
-            Command::new(path)
-                .args(["0", "--spin"])
-                .stdout(Stdio::piped())
-                .spawn()?,
-        );
+    fn start(path: &Path, spin: bool) -> Result<(Self, String), AnyError> {
+        let mut child = Command::new(path);
+        child.arg("0");
+        if spin {
+            child.arg("--spin");
+        }
+        let mut server = Server(child.stdout(Stdio::piped()).spawn()?);
         let mut url = String::new();
         BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut url)?;
         if !url.starts_with("ws://127.0.0.1:") {
@@ -89,7 +92,7 @@ async fn wait_pending(control: &mut Socket, count: usize) -> Result<(), AnyError
 }
 
 async fn scenario(path: &Path, idle: usize, crash: bool) -> Result<(), AnyError> {
-    let (server, url) = Server::start(path)?;
+    let (server, url) = Server::start(path, true)?;
     let mut client = connect(&url).await?;
     let mut control = connect(&url).await?;
     let broker = command(&mut client, "who").await?;
@@ -185,7 +188,11 @@ async fn main() -> Result<(), AnyError> {
     let executable = args
         .next()
         .ok_or("expected GATEWAY_BINARY [IDLE_CONNECTIONS]")?;
-    let idle = args.next().as_deref().unwrap_or("0").parse()?;
+    let mode = args.next();
+    if mode.as_deref() == Some("evaluate") {
+        return evaluation::run(Path::new(&executable)).await;
+    }
+    let idle = mode.as_deref().unwrap_or("0").parse()?;
     for crash in [false, true] {
         scenario(Path::new(&executable), idle, crash).await?;
     }

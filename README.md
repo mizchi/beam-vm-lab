@@ -15,7 +15,7 @@ cargo test --locked --manifest-path vm/Cargo.toml
 
 デモでは無限ループする子とカウンタが同じスレッドで動く。コード更新時には PID 3 が旧版で 9、新版で 12 と応答する。続けてカウンタを異常終了させると Supervisor が PID 4 を起動し、初期状態から最初の加算に 1 と応答する。[ゲストの Supervisor](vm/programs/supervisor.avm)・[VM の命令と実装範囲](vm/README.md)
 
-WebSocket を実際につなぐ試作は `just gateway-test` で動く。問い合わせ中の窓口を更新し、元の接続に新版から成功または旧 PID の終了理由が届くことを検査する。[ゲートウェイと Linux での 1 万接続の実測](gateway/README.md)
+WebSocket を実際につなぐ試作は `just gateway-test` で動く。問い合わせ中の窓口を更新し、元の接続に新版から成功または旧 PID の終了理由が届くことを検査する。[ゲートウェイの動かし方](gateway/README.md)・[耐障害性・性能・ホットスワップの評価](gateway/EVALUATION.md)
 
 ## 調査で分かったこと
 
