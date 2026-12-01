@@ -1,6 +1,11 @@
 default:
     @just --list
 
+# OTP JIT と native の整数演算、受信走査、自作 VM の命令数と応答遅延を測る
+vm-costs:
+    escript experiments/beam_costs.escript
+    cargo run --quiet --locked --release --manifest-path vm/Cargo.toml --example costs
+
 # 自作 VM で命令の中断、監督、コード世代の切り替えを検証する
 vm:
     cargo run --quiet --locked --release --manifest-path vm/Cargo.toml -- demo vm/programs

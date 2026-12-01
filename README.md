@@ -6,6 +6,8 @@
 
 設計と実測の概要は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。
 
+[BEAM の性能コストと自作 VM の設計判断](vm/PERFORMANCE.md) では、整数表現、メールボックスの滞留、自作 VM の命令数と実行予算を個別に測った。
+
 [OTP を使わずに Rust から C へ更新する実験](experiments/portable/README.md) では、同じ Wasm バイナリを Node.js とブラウザで動かし、PID、待ち行列、状態がどこまで引き継がれるかを検証した。
 
 ## 実験を動かす

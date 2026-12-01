@@ -13,6 +13,7 @@
 | `just vm-python` | Python 構文の小さな言語を VM 命令に翻訳し、別のプロセスへ 3、2、1 と返信する。Python 3.9.6 で確認 |
 | `just vm-wasm` | Wasmtime CLI 51.0.0 でネイティブ版と同じデモを実行。Rust の `wasm32-wasip1` ターゲットが必要 |
 | `just vm-idle` | ネイティブ版で 1 万体が実際に受信待ちになった前後の RSS。macOS または Linux の `ps` を使用 |
+| `just vm-costs` | OTP とネイティブの整数計算、選択受信の走査、自作 VM の命令数と負荷時 p99。[実測と設計判断](PERFORMANCE.md) |
 
 ### 実測した挙動
 
