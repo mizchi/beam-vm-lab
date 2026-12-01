@@ -57,6 +57,8 @@ cargo run --release --locked --manifest-path experiments/native/Cargo.toml
 | Erlang/OTP、atom | 1585, 1649, 1729, 1580, 1571 | 1.585 | 63,328 → 88,240 | 24,912 |
 | Rust/Tokio、`u8` | 148, 140, 135, 161, 227 | 0.148 | 1,840 → 11,776 | 9,936 |
 
+同じ端末で `just lifecycle processes native fuel` を通した再計測では、BEAM の atom は 1.616 µs（RSS 増分 24,256 KiB）、Tokio は 0.304 µs（9,952 KiB）だった。特に短い Tokio の往復は実行間の揺れが大きい。ランタイムの機能を足したときの細かい差を評価するには、実行順を入れ替えた複数回の計測が必要になる。
+
 Rust 側の RSS は task の future、容量 1 の有界 mpsc チャネル 10,000 個、親が保持する送信端と `JoinHandle` のベクタ、アロケータも含む。生成後に各タスクが一度実行され、空の受信で待機したところで `ps` を読む。単一スレッドなので、最後のタスクも待機に入るまで計測タスクは再開しない。両実装ともウォームアップ後のプロセス内での RSS 差分であり、Tokio タスク 1 個の専有バイト数は測っていない。[Rust の待機確認](../../experiments/native/src/main.rs)・[Tokio のチャネル割り当て](https://github.com/tokio-rs/tokio/blob/tokio-1.54.1/tokio/src/sync/mpsc/mod.rs#L89-L101)
 
 Rust 側は固定の要求・返信チャネルを 1 本ずつ確保し、各方向に 1 バイトのトークンを送る。Erlang 側は各要求に返信先 PID を入れ、型の異なるメッセージも受けられる汎用 mailbox を使う。Rust 版には選択受信・強制的な予算検査・link / monitor・Supervisor・コード世代がない。この表が比較するのは、小さい要求 1 件をさばく 2 経路の実測時間と、各実装で待機数を増やしたときの OS RSS である。Supervisor やコード更新を実装した場合の増分は未測定。[Erlang の実験コード](../../experiments/processes.escript)・[Rust の実験コード](../../experiments/native/src/main.rs)・[Tokio の協調スケジューリング](https://github.com/tokio-rs/tokio/blob/tokio-1.54.1/tokio/src/task/mod.rs#L18-L37)
