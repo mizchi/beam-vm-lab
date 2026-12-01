@@ -4,6 +4,8 @@
 
 設計と実測の概要は [BEAM の設計と実測](reports/BEAM%20の設計と実測.md) にまとめた。
 
+[OTP を使わずに Rust から C へ更新する実験](experiments/portable/README.md) では、同じ Wasm バイナリを Node.js とブラウザで動かし、PID、待ち行列、状態がどこまで引き継がれるかを検証した。
+
 ## 実験を動かす
 
 リポジトリ直下で `just` を実行すると実験の一覧が出る。各実験は独立して実行できる。
@@ -14,6 +16,7 @@
 | `just processes` | 10,000 プロセスのメモリ、3 種類のメッセージの往復時間 | Erlang/OTP 28.5 |
 | `just native` | 同時 1 要求の往復時間と 10,000 待機タスクの RSS 増分 | Rust/Cargo 1.100.0、Tokio（`Cargo.lock` で固定） |
 | `just fuel` | 同じ Wasm 関数が、実行予算に応じて完走または trap すること | Wasmtime CLI 51.0.0 |
+| `just portable` | Rust → C の状態移行、更新拒否、子の再起動と兄弟の継続 | Node.js 24、Rust の wasm32 ターゲット、Zig の C コンパイラ |
 
 計測には macOS arm64 と just 1.59.0 を使用した。Rust は release ビルドで動かす。RSS は OS プロセス全体の常駐メモリなので、同じマシンで一つずつ実験を動かし、各プロセスの生成前後を比較する。
 

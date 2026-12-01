@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>Wasm アクターの更新実験</title>
+<pre id="result">検証中…</pre>
+<script type="module">
+  import { verify } from "./verify.mjs";
+  const result = document.getElementById("result");
+  try {
+    result.textContent = await verify(async url => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${response.status} ${url}`);
+      return response.arrayBuffer();
+    });
+  } catch (error) {
+    result.textContent = `FAIL: ${error.message}`;
+    throw error;
+  }
+</script>
+</html>

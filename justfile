@@ -29,3 +29,13 @@ fuel:
         exit 1
     fi
     echo 'fuel=10: wasm trap: all fuel consumed by WebAssembly'
+
+# Rust と C のハンドラを Core Wasm にコンパイルする
+portable-build $stack_bytes="0":
+    mkdir -p experiments/portable/build
+    rustc --edition=2024 --target wasm32-unknown-unknown --crate-type=cdylib -C opt-level=s -C panic=abort -C strip=symbols -C "link-arg=-zstack-size=$stack_bytes" experiments/portable/counter_v1.rs -o experiments/portable/build/v1.wasm
+    zig cc -target wasm32-freestanding -nostdlib -Os -Wl,--no-entry -Wl,--strip-all "-Wl,-z,stack-size=$stack_bytes" -Wl,--export=abi_version -Wl,--export=schema -Wl,--export=migrate -Wl,--export=step experiments/portable/counter_v2.c -o experiments/portable/build/v2.wasm
+
+# 言語をまたぐ更新・移行拒否・子の再起動を Node.js で検証する
+portable: portable-build
+    node --input-type=module -e 'import { readFile } from "node:fs/promises"; import { verify } from "./experiments/portable/verify.mjs"; console.log(await verify(readFile));'
