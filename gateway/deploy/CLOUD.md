@@ -9,7 +9,7 @@
 | ルームごとに状態が閉じ、WebSocket は待機が長い。メッセージの処理が終わるたびに状態を保存できる | Cloudflare Workers + Durable Objects | ルーム名で同じ Object に戻れ、待機中は接続を保って休眠できる。ローカルでは再接続後に同じ要求 ID で加算を再送し、二重適用されないことを確認した。[WebSocket の休眠](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)・[再送の試験](../../experiments/workers/probe.mjs) |
 | 常時実行するアクターのスケジューリングを制御したい、または返信待ちの途中で PID・ソケット・返信先を保ってゲストを更新したい | GCP なら GKE、AWS なら EKS に既存の Rust ホストを置く | 単一ホストでは保留要求を新版で完了し、元の接続に返信できた。この保証はホストが稼働し続ける間に限られる。Pod の入れ替えやゾーン喪失では再接続と要求の復元が別途必要になる。[ゲスト更新の試験](README.md)・[ホスト終了時の実測](../EVALUATION.md) |
 
-**判断を見直す条件。** Workers で保留要求の処理段階・相手・要求 ID を永続化し、休眠をまたぐゲスト更新でも元の接続に一度だけ結果を返せたら、その用途でも候補に加える。強制リセットで接続を失う場合は、再接続後に同じ ID で結果を回収できることを確かめる。どちらの環境でも、要求が失われたり状態が二重に更新されたりした場合は、その用途の採用を保留する。
+**判断を見直す条件。** 休眠をまたぐゲスト更新で元の接続に結果を返す条件と、強制終了後に再接続して同じ要求 ID で結果を回収する条件は、ローカルの Workers 試作で満たした。対象は受理済みの入力から処理を再開できる要求。Cloudflare 実環境でも再現できれば、その用途で Workers を候補に加える。要求が失われたり状態が二重に更新されたりした場合は採用を保留する。[ローカル試験の観測](#ローカルで確認できたことと採用を決める試験)
 
 候補が両方残ったら、最も忙しいルームに想定ピークを流し、応答 p99 と再接続から結果を回収するまでの p99 が用途の目標に収まるかを測る。そのうえで同じ接続時間・メッセージ数で費用を比較する。クラウド実環境での性能・復旧時間・費用は未測定。[比較試験の条件](#ローカルで確認できたことと採用を決める試験)
 
@@ -69,13 +69,16 @@ DB の HA が復旧するのは永続化済みの状態まで。ゾーン障害�
 
 ## ローカルで確認できたことと、採用を決める試験
 
-`just workers-test` は Rust の VM コアと既存のカウンタゲストを Core Wasm にし、ローカルの `workerd` で二つの Room に WebSocket を開く。Rust の `wasm32-unknown-unknown` ターゲットと `workerd` が必要。PATH 外のバイナリは `just workers-test /path/to/workerd` で指定できる。[Wasm の入口](../../experiments/workers/counter.rs)・[DO と WebSocket 試験](../../experiments/workers/probe.mjs)・[ローカル構成](../../experiments/workers/test.capnp)
+`just workers-test` は Rust の VM コアと二世代のカウンタゲストを Core Wasm にし、ローカルの `workerd` で実際の WebSocket を開く。Node.js 24、Rust の `wasm32-unknown-unknown` ターゲット、`workerd` が必要。PATH 外のバイナリは `just workers-test /path/to/workerd` で指定できる。[Wasm の入口](../../experiments/workers/counter.rs)・[Durable Object](../../experiments/workers/room.mjs)・[試験コード](../../experiments/workers/probe.mjs)
 
 ```text
-A(x,+7)=7 B(x,+1)=1 reconnect A(x,+7)=7 A(y,+2)=9
+hibernation: new instance, same socket, deferred y replied by v2 with total 9
+restart: deferred z completed to 12 on disk, replay returned 12, next total 13
 ```
 
-workerd 2026-11-03 で確認した。切断後の A に同じ要求を送ると 7 が返り、次の加算は 9 になった。同じ ID を別の加数に使ったときの拒否も検査した。試験はインメモリの DO Storage とプロセス内 WebSocket を使い、メッセージごとに保存値から VM を組み立てる。強制休眠、プロセス喪失後の永続化、保留要求の移行、公衆回線での性能は未検証。ネイティブの [1 万待機接続の実測](../EVALUATION.md) も、TLS や永続ストレージを含む上限値には使えない。
+workerd 2026-11-03 で確認した。部屋 A の v1 に `+2` を保留させ、12 秒待つ。試験用の更新イベントで起きた Object のインスタンス ID が変わったことを照合し、完了イベントを送ると元の WebSocket に v2 の結果 9 が届く。次の `+3` は受理直後に workerd を SIGKILL し、同じ SQLite ディレクトリを読んで完了させる。再送は保存済みの 12 を返し、次の別要求は 13 を返す。完了イベントの重複と同じ ID での別入力も検査する。[ローカル構成](../../experiments/workers/test.capnp)
+
+SQLite に持つのはルームの値とゲスト版、要求の入力・処理段階・接続識別子または完了結果。更新と結果の保存を同時にコミットする。VM は完了イベントごとに保存値から作り直すため、VM の PID、メールボックス、実行スタックの保存は今後の課題。ゲストは同梱した v1 と v2 を切り替え、下流の完了と版の切り替えはループバック専用の試験イベントで起こす。Cloudflare 本番の Worker 更新や公衆回線での性能は未検証。[1 万待機接続のネイティブ実測](../EVALUATION.md)
 
 | 次の試験 | 採用判断に使う観測 |
 | --- | --- |

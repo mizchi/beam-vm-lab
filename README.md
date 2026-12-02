@@ -19,7 +19,7 @@ WebSocket を実際につなぐ試作は `just gateway-test` で動く。問い�
 
 ゲストのリリースは `just deployment-test` で試せる。manifest を適用し、窓口一つで新版を試してから全体に広げる。アイドル接続と保留要求を維持した連続更新、切り戻しまで実装している。[Deployment の操作と保証](gateway/deploy/README.md)
 
-クラウドで動かす案では、GKE・EKS に既存ゲートウェイを置く場合と、Cloudflare Durable Objects にルームを割り当てる場合を比較した。`just workers-test` では実際の VM を Wasm として動かし、切断後に同じ加算を再送しても二重に適用されないことを確認できる。[配置先の判断基準と見直し条件](gateway/deploy/CLOUD.md#配置先の判断基準)
+クラウドで動かす案では、GKE・EKS に既存ゲートウェイを置く場合と、Cloudflare Durable Objects にルームを割り当てる場合を比較した。`just workers-test` では実際の VM を Wasm として動かし、休眠とゲスト更新をまたいで元の WebSocket に返信する。ホストを強制終了した場合も、再接続して同じ要求 ID で結果を回収できる。[配置先の判断基準と試験](gateway/deploy/CLOUD.md#配置先の判断基準)
 
 ## 調査で分かったこと
 
